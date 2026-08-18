@@ -1,0 +1,392 @@
+// CelestPulse Multi-Tenant Prisma Schema
+// Phase 0: Platform Foundation
+// Tenant isolation via Prisma middleware + PostgreSQL RLS (GUC approach)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  PENDING_VERIFICATION
+  SUSPENDED
+}
+
+enum OrganizationStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum RoleType {
+  SYSTEM_ADMIN
+  ORG_ADMIN
+  PAYROLL_ADMIN
+  HR_MANAGER
+  MANAGER
+  SUPERVISOR
+  EMPLOYEE
+}
+
+enum PermissionScope {
+  GLOBAL      // System-wide (System Admin only)
+  ORGANIZATION // Scoped to user's organization
+  DEPARTMENT  // Scoped to user's department
+  SELF        // Own records only
+}
+
+// ============================================================================
+// TENANT / PLATFORM MODELS
+// ============================================================================
+
+model Organization {
+  id                    String               @id @default(uuid())
+  name                  String               @db.VarChar(255)
+  slug                  String               @unique @db.VarChar(100)
+  registrationNumber    String?              @db.VarChar(100)
+  taxIdNumber           String?              @db.VarChar(50)
+  status                OrganizationStatus   @default(ACTIVE)
+  primaryEmail          String               @db.VarChar(255)
+  primaryPhone          String?              @db.VarChar(50)
+  address               String?              @db.Text
+  city                  String?              @db.VarChar(100)
+  province              String?              @db.VarChar(100)
+  postalCode            String?              @db.VarChar(20)
+  country               String               @default("Philippines") @db.VarChar(100)
+  timezone              String               @default("Asia/Manila") @db.VarChar(50)
+  currency              String               @default("PHP") @db.VarChar(3)
+  logoUrl               String?              @db.Text
+  settings              Json?                // JSON for flexible org settings
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+  deletedAt             DateTime?
+
+  // Relations
+  users                 UserOrganization[]
+  roles                 Role[]
+  employees             Employee[]
+  clients               Client[]
+  auditLogs             AuditLog[]
+  notifications         Notification[]
+  organizationSettings  OrganizationSetting[]
+  refreshTokens         RefreshToken[]
+
+  @@index([status])
+  @@index([slug])
+  @@map("organizations")
+}
+
+model User {
+  id                    String        @id @default(uuid())
+  email                 String        @unique @db.VarChar(255)
+  passwordHash          String        @db.VarChar(255)
+  firstName             String        @db.VarChar(100)
+  lastName              String        @db.VarChar(100)
+  middleName            String?       @db.VarChar(100)
+  phoneNumber           String?       @db.VarChar(50)
+  avatarUrl             String?       @db.Text
+  status                UserStatus    @default(PENDING_VERIFICATION)
+  emailVerifiedAt       DateTime?
+  phoneVerifiedAt       DateTime?
+  mfaEnabled            Boolean       @default(false)
+  mfaSecret             String?       @db.VarChar(255)
+  lastLoginAt           DateTime?
+  failedLoginAttempts   Int           @default(0)
+  lockedUntil           DateTime?
+  preferences           Json?         // User preferences (theme, notifications, etc.)
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+  deletedAt             DateTime?
+
+  // Relations
+  organizations         UserOrganization[]
+  employee              Employee?     @relation("UserEmployee")
+  auditLogs             AuditLog[]
+  notifications         Notification[]
+  refreshTokens         RefreshToken[]
+
+  @@index([email])
+  @@index([status])
+  @@map("users")
+}
+
+model UserOrganization {
+  id                    String        @id @default(uuid())
+  userId                String
+  organizationId        String
+  roleId                String?
+  isPrimary             Boolean       @default(false)
+  joinedAt              DateTime      @default(now())
+  leftAt                DateTime?
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+
+  // Relations
+  user                  User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization          Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  role                  Role?         @relation(fields: [roleId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, organizationId])
+  @@index([organizationId])
+  @@index([userId])
+  @@map("user_organizations")
+}
+
+model Role {
+  id                    String            @id @default(uuid())
+  organizationId        String
+  name                  String            @db.VarChar(100)
+  description           String?           @db.Text
+  type                  RoleType
+  scope                 PermissionScope   @default(ORGANIZATION)
+  isSystem              Boolean           @default(false)
+  isDefault             Boolean           @default(false)
+  priority              Int               @default(0)  // Higher = more permissive
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
+  deletedAt             DateTime?
+
+  // Relations
+  organization          Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  permissions           RolePermission[]
+  userOrganizations     UserOrganization[]
+
+  @@unique([organizationId, name])
+  @@index([organizationId])
+  @@index([type])
+  @@map("roles")
+}
+
+model Permission {
+  id                    String        @id @default(uuid())
+  code                  String        @unique @db.VarChar(100)  // e.g., "employee:create", "payroll:finalize"
+  name                  String        @db.VarChar(100)
+  description           String?       @db.Text
+  category              String        @db.VarChar(50)   // e.g., "employee", "payroll", "attendance", "task"
+  scope                 PermissionScope @default(ORGANIZATION)
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+
+  // Relations
+  roles                 RolePermission[]
+
+  @@index([category])
+  @@map("permissions")
+}
+
+model RolePermission {
+  id                    String        @id @default(uuid())
+  roleId                String
+  permissionId          String
+  grantedAt             DateTime      @default(now())
+  grantedBy             String?
+
+  // Relations
+  role                  Role          @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission            Permission    @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+// ============================================================================
+// AUDIT LOGGING
+// ============================================================================
+
+model AuditLog {
+  id                    String        @id @default(uuid())
+  organizationId        String
+  userId                String?
+  action                String        @db.VarChar(100)   // e.g., "employee.create", "payroll.finalize"
+  entityType            String        @db.VarChar(100)   // e.g., "Employee", "PayrollRun"
+  entityId              String?       @db.VarChar(100)
+  oldValues             Json?         // Previous state (for updates)
+  newValues             Json?         // New state (for creates/updates)
+  metadata              Json?         // Additional context (IP, user agent, requestId, etc.)
+  ipAddress             String?       @db.VarChar(45)
+  userAgent             String?       @db.Text
+  requestId             String?       @db.VarChar(100)
+  severity              String        @default("INFO") @db.VarChar(20)  // INFO, WARNING, ERROR, CRITICAL
+  createdAt             DateTime      @default(now())
+
+  // Relations
+  organization          Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user                  User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, entityType, entityId])
+  @@index([organizationId, action])
+  @@index([userId, createdAt])
+  @@map("audit_logs")
+}
+
+// ============================================================================
+// NOTIFICATIONS (Phase 0 foundation)
+// ============================================================================
+
+model Notification {
+  id                    String        @id @default(uuid())
+  organizationId        String
+  userId                String
+  type                  String        @db.VarChar(50)   // e.g., "task_assigned", "leave_approved", "payroll_finalized"
+  title                 String        @db.VarChar(255)
+  message               String        @db.Text
+  data                  Json?         // Additional data for deep-linking
+  isRead                Boolean       @default(false)
+  readAt                DateTime?
+  priority              String        @default("NORMAL") @db.VarChar(20)  // LOW, NORMAL, HIGH, URGENT
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+
+  // Relations
+  organization          Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user                  User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, userId, isRead])
+  @@index([organizationId, createdAt])
+  @@map("notifications")
+}
+
+// ============================================================================
+// SYSTEM SETTINGS (Platform-level)
+// ============================================================================
+
+model SystemSetting {
+  id                    String        @id @default(uuid())
+  key                   String        @unique @db.VarChar(100)
+  value                 Json
+  description           String?       @db.Text
+  category              String        @db.VarChar(50)
+  isPublic              Boolean       @default(false)  // Can be read by non-admin users
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+
+  @@index([category])
+  @@map("system_settings")
+}
+
+// ============================================================================
+// ORGANIZATION SETTINGS (Tenant-level)
+// ============================================================================
+
+model OrganizationSetting {
+  id                    String        @id @default(uuid())
+  organizationId        String
+  key                   String        @db.VarChar(100)
+  value                 Json
+  description           String?       @db.Text
+  category              String        @db.VarChar(50)
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+
+  // Relations
+  organization          Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, key])
+  @@index([organizationId, category])
+  @@map("organization_settings")
+}
+
+// ============================================================================
+// PLACEHOLDER MODELS FOR FUTURE PHASES (defined here for relationship setup)
+// ============================================================================
+
+model Employee {
+  id                    String        @id @default(uuid())
+  organizationId        String
+  userId                String?       @unique
+  employeeNumber        String        @db.VarChar(50)
+  firstName             String        @db.VarChar(100)
+  lastName              String        @db.VarChar(100)
+  middleName            String?       @db.VarChar(100)
+  email                 String        @db.VarChar(255)
+  personalEmail         String?       @db.VarChar(255)
+  phoneNumber           String?       @db.VarChar(50)
+  dateOfBirth           DateTime?
+  gender                String?       @db.VarChar(20)
+  civilStatus           String?       @db.VarChar(20)
+  nationality           String?       @db.VarChar(50)
+  address               String?       @db.Text
+  city                  String?       @db.VarChar(100)
+  province              String?       @db.VarChar(100)
+  postalCode            String?       @db.VarChar(20)
+  country               String        @default("Philippines") @db.VarChar(100)
+  emergencyContactName  String?       @db.VarChar(200)
+  emergencyContactPhone String?       @db.VarChar(50)
+  emergencyContactRelation String?   @db.VarChar(50)
+  profilePhotoUrl       String?       @db.Text
+  status                String        @default("ACTIVE") @db.VarChar(50)
+  hiredAt               DateTime
+  regularizedAt         DateTime?
+  resignedAt            DateTime?
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+  deletedAt             DateTime?
+
+  // Relations
+  organization          Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user                  User?         @relation("UserEmployee", fields: [userId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, employeeNumber])
+  @@index([organizationId, status])
+  @@index([organizationId, email])
+  @@map("employees")
+}
+
+model Client {
+  id                    String        @id @default(uuid())
+  organizationId        String
+  name                  String        @db.VarChar(255)
+  code                  String        @db.VarChar(50)
+  contactPerson         String?       @db.VarChar(200)
+  contactEmail          String?       @db.VarChar(255)
+  contactPhone          String?       @db.VarChar(50)
+  address               String?       @db.Text
+  city                  String?       @db.VarChar(100)
+  province              String?       @db.VarChar(100)
+  status                String        @default("ACTIVE") @db.VarChar(50)
+  notes                 String?       @db.Text
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+  deletedAt             DateTime?
+
+  // Relations
+  organization          Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, code])
+  @@index([organizationId, status])
+  @@map("clients")
+}
+
+model RefreshToken {
+  id                    String        @id @default(uuid())
+  userId                String
+  organizationId        String
+  tokenHash             String        @db.VarChar(255)
+  deviceInfo            Json?         // Device fingerprint, user agent, IP
+  expiresAt             DateTime
+  revokedAt             DateTime?
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+
+  // Relations
+  user                  User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization          Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([organizationId])
+  @@index([tokenHash])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}

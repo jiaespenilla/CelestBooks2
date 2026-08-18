@@ -1,0 +1,32 @@
+{
+  "version": 3,
+  "middleware": {
+    "/": {
+      "files": [
+        "server/edge-runtime-webpack.js",
+        "server/src/middleware.js"
+      ],
+      "name": "src/middleware",
+      "page": "/",
+      "matchers": [
+        {
+          "regexp": "^(?:\\/(_next\\/data\\/[^/]{1,}))?(?:\\/((?!_next\\/static|_next\\/image|favicon.ico|public\\/).*))(.json)?[\\/#\\?]?$",
+          "originalSource": "/((?!_next/static|_next/image|favicon.ico|public/).*)"
+        }
+      ],
+      "wasm": [],
+      "assets": [],
+      "env": {
+        "__NEXT_BUILD_ID": "atTjq4_pnIzFLbnwmGrqQ",
+        "NEXT_SERVER_ACTIONS_ENCRYPTION_KEY": "0iXihe79O9S99Z5/rbOGSctMWxBDF6VHkUgIM3PnAMQ=",
+        "__NEXT_PREVIEW_MODE_ID": "28338c2238f8007b0ba82ccb10ac4e0f",
+        "__NEXT_PREVIEW_MODE_ENCRYPTION_KEY": "d2ee69d1c783cdda8be25dbd8ffde8038e50d6d62ca163b1f932dee4be26dd8f",
+        "__NEXT_PREVIEW_MODE_SIGNING_KEY": "0a8f99170f11d101f1e2cb56b2c8c219880f182cff440f1fcd766ed5d525edce"
+      }
+    }
+  },
+  "functions": {},
+  "sortedMiddleware": [
+    "/"
+  ]
+}

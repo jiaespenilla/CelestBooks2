@@ -1,0 +1,15 @@
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "http://localhost:20128/v1",
+    "ANTHROPIC_AUTH_TOKEN": "sk-b0c70ba689d72cca-313cf1-154c1ebb",
+    "ANTHROPIC_MODEL": "auto/best-free",
+         "ANTHROPIC_SMALL_FAST_MODEL": "auto/best-free",
+ "ANTHROPIC_DEFAULT_OPUS_MODEL": "auto/best-free",
+ "ANTHROPIC_DEFAULT_SONNET_MODEL": "auto/best-free",
+ "ANTHROPIC_DEFAULT_HAIKU_MODEL": "auto/best-free",
+ "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"
+  },
+  "enabledPlugins": {
+    "superpowers@superpowers-marketplace": true
+  }
+}
